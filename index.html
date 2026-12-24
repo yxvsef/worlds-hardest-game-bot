@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>World's Hardest Game — Clon + Bot</title>
+<style>
+body{margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif;text-align:center}
+h1{margin:14px 0 4px;font-size:28px}.sub{color:#aaa;margin-bottom:10px}
+canvas{background:#f4f4f4;border:4px solid #000;max-width:96vw;height:auto;box-shadow:0 10px 40px #000}
+.bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:12px}
+button,select{font-size:16px;padding:9px 14px;border-radius:9px;border:0;cursor:pointer}
+button{background:#e33;color:#fff;font-weight:700}button.alt{background:#2456c8}
+#status{font-weight:700;min-height:24px}.hint{color:#bbb}
+</style></head><body>
+<h1>THE WORLD'S HARDEST GAME</h1><div class="sub">Clon en canvas · 10 niveles · tú o el bot</div>
+<div class="bar">
+<label>Nivel <select id="level"></select></label>
+<button id="restart" class="alt">Reiniciar</button>
+<button id="bot">▶ Bot: pasar todos los niveles</button>
+<label>Velocidad <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option></select></label>
+</div>
+<canvas id="game" width="800" height="500"></canvas>
+<div id="status"></div><p class="hint">Flechas o WASD. Recoge las monedas amarillas y llega a la zona verde sin tocar las bolas azules.</p>
+<script>
+"use strict";
+/* LOGIC_START */
+const TILE=20,COLS=40,ROWS=25,STEP=0.125,PHASE=160;
+function B(x1,y1,x2,y2,speed,offset=0){return{x1:x1*TILE+10,y1:y1*TILE+10,x2:x2*TILE+10,y2:y2*TILE+10,speed,offset}}
+function W(x,y,w,h){return{x,y,w,h}}
+function makeLevels(){
+ const border=[W(0,0,40,2),W(0,23,40,2),W(0,0,2,25),W(38,0,2,25)];
+ const L=(walls,balls,coins,start=[3,12],goal=W(34,10,4,5))=>({walls:border.concat(walls),balls,coins,start,goal});
+ return [
+  L([], [B(12,5,12,19,140),B(24,19,24,5,140)], [[19,12]]),
+  L([W(18,2,2,8),W(18,15,2,8)], [B(10,6,10,18,120),B(28,18,28,6,120),B(8,12,30,12,110,.5)], [[19,12],[31,5]]),
+  L([W(12,2,2,9),W(26,14,2,9)], [B(7,5,7,19,140),B(19,19,19,5,140),B(32,5,32,19,140),B(5,8,34,8,145,.25)], [[19,18],[19,5]]),
+  L([W(10,8,12,2),W(18,15,12,2)], [B(8,4,8,20,160),B(16,20,16,4,160),B(24,4,24,20,160),B(32,20,32,4,160)], [[14,12],[27,12]]),
+  L([W(14,2,2,10),W(24,13,2,10)], [B(6,6,33,6,135),B(33,12,6,12,135,.5),B(6,18,33,18,135,.25),B(19,4,19,20,160)], [[9,12],[19,9],[30,15]]),
+  L([W(10,2,2,8),W(10,15,2,8),W(28,2,2,8),W(28,15,2,8)], [B(5,5,5,19,140),B(15,19,15,5,140),B(20,5,20,19,140),B(25,19,25,5,140),B(34,5,34,19,140),B(5,12,34,12,145,.4)], [[19,6],[19,18]]),
+  L([W(8,10,10,2),W(22,10,10,2),W(15,17,10,2)], [B(6,4,6,20,160),B(13,20,13,4,160),B(20,4,20,20,160),B(27,20,27,4,160),B(34,4,34,20,160),B(4,7,35,7,155,.3)], [[16,13],[24,20]]),
+  L([W(12,2,2,12),W(26,11,2,12)], [B(5,5,34,5,145),B(34,9,5,9,145,.5),B(5,13,34,13,145,.25),B(34,17,5,17,145,.75),B(19,3,19,21,180)], [[8,11],[19,7],[31,15]]),
+  L([W(9,6,8,2),W(23,6,8,2),W(9,17,8,2),W(23,17,8,2)], [B(5,4,5,20,160),B(11,20,11,4,160),B(17,4,17,20,160),B(23,20,23,4,160),B(29,4,29,20,160),B(35,20,35,4,160),B(4,12,35,12,155,.2)], [[14,12],[20,5],[26,19]]),
+  L([W(13,2,2,9),W(13,14,2,9),W(25,2,2,9),W(25,14,2,9)], [B(5,5,34,5,155),B(34,9,5,9,155,.5),B(5,13,34,13,155,.25),B(34,17,5,17,155,.75),B(8,3,8,21,180),B(19,21,19,3,180),B(31,3,31,21,180)], [[10,11],[19,7],[28,15]])
+ ];
+}
+const LEVELS=makeLevels();
+function ballPos(b,t){
+ const dx=b.x2-b.x1,dy=b.y2-b.y1,len=Math.hypot(dx,dy),period=2*len/b.speed;
+ let p=((t+b.offset*period)%period+period)%period, d=p*b.speed;
+ if(d>len)d=2*len-d;
+ return{x:b.x1+dx*d/len,y:b.y1+dy*d/len};
+}
+function wallAt(level,cx,cy){return level.walls.some(w=>cx>=w.x&&cx<w.x+w.w&&cy>=w.y&&cy<w.y+w.h)}
+function collides(level,x,y,t){
+ for(const b of level.balls){const p=ballPos(b,t),qx=Math.max(x-9,Math.min(x+9,p.x)),qy=Math.max(y-9,Math.min(y+9,p.y));
+  if((p.x-qx)**2+(p.y-qy)**2<9*9)return true}
+ return false;
+}
+function solveLevel(level,maxExpansions=900000){
+ const start={x:level.start[0],y:level.start[1],mask:0,t:0,g:0,parent:null};
+ const full=(1<<level.coins.length)-1;
+ const coinIndex=new Map(level.coins.map((c,i)=>[c[0]+","+c[1],i]));
+ const heur=(x,y,mask)=>{
+   let targets=level.coins.filter((c,i)=>!(mask>>i&1));
+   if(!targets.length)return Math.max(0,level.goal.x-x)+Math.abs(y-(level.goal.y+2));
+   return Math.min(...targets.map(c=>Math.abs(x-c[0])+Math.abs(y-c[1])));
+ };
+ // binary heap by f
+ const heap=[{...start,f:heur(start.x,start.y,0)}];
+ const seen=new Map();
+ const push=n=>{heap.push(n);let i=heap.length-1;while(i>0){let p=(i-1)>>1;if(heap[p].f<=heap[i].f)break;[heap[p],heap[i]]=[heap[i],heap[p]];i=p}};
+ const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let i=0;for(;;){let l=2*i+1,r=l+1,m=i;if(l<heap.length&&heap[l].f<heap[m].f)m=l;if(r<heap.length&&heap[r].f<heap[m].f)m=r;if(m===i)break;[heap[m],heap[i]]=[heap[i],heap[m]];i=m}}return top};
+ let expansions=0;
+ while(heap.length&&expansions<maxExpansions){
+  const n=pop();expansions++;
+  const key=`${n.x},${n.y},${n.mask},${n.t%PHASE}`;
+  if(seen.has(key)&&seen.get(key)<=n.g)continue;seen.set(key,n.g);
+  if(n.mask===full&&n.x>=level.goal.x&&n.x<level.goal.x+level.goal.w&&n.y>=level.goal.y&&n.y<level.goal.y+level.goal.h){
+    const path=[];for(let c=n;c;c=c.parent)path.push({x:c.x,y:c.y,mask:c.mask,t:c.t});path.reverse();
+    return{path,expansions,steps:n.t};
+  }
+  for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1],[0,0]]){
+   const nx=n.x+dx,ny=n.y+dy;if(wallAt(level,nx,ny))continue;
+   const x0=n.x*TILE+10,y0=n.y*TILE+10,x1=nx*TILE+10,y1=ny*TILE+10;let bad=false;
+   for(let s=1;s<=5;s++){const f=s/5;if(collides(level,x0+(x1-x0)*f,y0+(y1-y0)*f,(n.t+f)*STEP)){bad=true;break}}
+   if(bad)continue;
+   let mask=n.mask;const ci=coinIndex.get(nx+","+ny);if(ci!==undefined)mask|=1<<ci;
+   push({x:nx,y:ny,mask,t:n.t+1,g:n.g+1,parent:n,f:n.g+1+heur(nx,ny,mask)});
+  }
+ }
+ return null;
+}
+function verifyPlan(level,plan){
+ if(!plan)return false;let mask=0;
+ for(let i=0;i<plan.path.length;i++){const p=plan.path[i];
+  if(wallAt(level,p.x,p.y))return false;
+  level.coins.forEach((c,j)=>{if(p.x===c[0]&&p.y===c[1])mask|=1<<j});
+  if(i){const q=plan.path[i-1];for(let s=1;s<=10;s++){const f=s/10;
+    if(collides(level,(q.x+(p.x-q.x)*f)*TILE+10,(q.y+(p.y-q.y)*f)*TILE+10,(q.t+f)*STEP))return false}}
+ }
+ const last=plan.path[plan.path.length-1];
+ return mask===(1<<level.coins.length)-1&&last.x>=level.goal.x&&last.x<level.goal.x+level.goal.w&&last.y>=level.goal.y&&last.y<level.goal.y+level.goal.h;
+}
+/* LOGIC_END */
+
+if(typeof document!=="undefined"){
+const cv=document.getElementById("game"),ctx=cv.getContext("2d"),statusEl=document.getElementById("status");
+const levelSel=document.getElementById("level"),speedSel=document.getElementById("speed");
+LEVELS.forEach((_,i)=>{const o=document.createElement("option");o.value=i;o.textContent=i+1;levelSel.appendChild(o)});
+let levelIdx=0,level,player,coins,time=0,fails=0,keys={},bot=null,last=performance.now(),won=false;
+function reset(idx){
+ levelIdx=idx;levelSel.value=idx;level=LEVELS[idx];
+ player={x:level.start[0]*TILE+10,y:level.start[1]*TILE+10};
+ coins=level.coins.map(c=>({x:c[0],y:c[1],got:false}));time=0;won=false;
+ statusEl.textContent=`Nivel ${idx+1}/10 · Fallos: ${fails}`;
+}
+function die(){fails++;const keepBot=bot;reset(levelIdx);bot=keepBot;if(bot)startBotPlan(false)}
+function rectHitWall(x,y){ // player half 9
+ for(const w of level.walls){if(x+9>w.x*TILE&&x-9<(w.x+w.w)*TILE&&y+9>w.y*TILE&&y-9<(w.y+w.h)*TILE)return true}return false;
+}
+function collectAndGoal(){
+ for(const c of coins)if(!c.got&&Math.abs(player.x-(c.x*TILE+10))<16&&Math.abs(player.y-(c.y*TILE+10))<16)c.got=true;
+ const g=level.goal;
+ if(coins.every(c=>c.got)&&player.x>g.x*TILE&&player.x<(g.x+g.w)*TILE&&player.y>g.y*TILE&&player.y<(g.y+g.h)*TILE){
+   if(levelIdx===9){won=true;bot=null;statusEl.textContent=`🏆 ¡JUEGO COMPLETADO! Fallos totales: ${fails}`}
+   else{const keepBot=bot;reset(levelIdx+1);bot=keepBot;if(bot)startBotPlan(false)}
+ }
+}
+function startBotPlan(all=true){
+ const plan=solveLevel(level);
+ if(!plan){statusEl.textContent="El bot no encontró ruta en este nivel";bot=null;return}
+ bot={plan:plan.path,i:0,prog:0,all};time=0;
+ player={x:plan.path[0].x*TILE+10,y:plan.path[0].y*TILE+10};
+ statusEl.textContent=`🤖 Bot nivel ${levelIdx+1}: ruta de ${plan.steps} pasos (${plan.expansions} nodos) · Fallos: ${fails}`;
+}
+document.getElementById("bot").onclick=()=>{fails=0;reset(0);startBotPlan(true)};
+document.getElementById("restart").onclick=()=>{bot=null;reset(levelIdx)};
+levelSel.onchange=()=>{bot=null;reset(+levelSel.value)};
+addEventListener("keydown",e=>{keys[e.key.toLowerCase()]=true;if(e.key.startsWith("Arrow"))e.preventDefault()});
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+function update(dt){
+ if(won)return;
+ const speed=+speedSel.value;dt*=speed;time+=dt;
+ if(bot){
+   bot.prog+=dt/STEP;
+   while(bot.prog>=1){bot.prog-=1;bot.i++;if(bot.i>=bot.plan.length-1){bot.i=bot.plan.length-1;break}}
+   const a=bot.plan[bot.i],b=bot.plan[Math.min(bot.i+1,bot.plan.length-1)],f=Math.min(1,bot.prog);
+   player.x=(a.x+(b.x-a.x)*f)*TILE+10;player.y=(a.y+(b.y-a.y)*f)*TILE+10;
+ }else{
+   let dx=(keys.arrowright||keys.d?1:0)-(keys.arrowleft||keys.a?1:0);
+   let dy=(keys.arrowdown||keys.s?1:0)-(keys.arrowup||keys.w?1:0);
+   const m=Math.hypot(dx,dy)||1,v=165*dt;
+   if(!rectHitWall(player.x+dx/m*v,player.y))player.x+=dx/m*v;
+   if(!rectHitWall(player.x,player.y+dy/m*v))player.y+=dy/m*v;
+ }
+ collectAndGoal();
+ if(!won&&collides(level,player.x,player.y,time))die();
+}
+function draw(){
+ ctx.clearRect(0,0,800,500);
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){ctx.fillStyle=(x+y)%2?"#e8e8f2":"#f7f7fb";ctx.fillRect(x*TILE,y*TILE,TILE,TILE)}
+ ctx.fillStyle="#b9f0b9";ctx.fillRect(2*TILE,9*TILE,4*TILE,7*TILE);
+ const g=level.goal;ctx.fillStyle="#8fe38f";ctx.fillRect(g.x*TILE,g.y*TILE,g.w*TILE,g.h*TILE);
+ ctx.fillStyle="#222";for(const w of level.walls)ctx.fillRect(w.x*TILE,w.y*TILE,w.w*TILE,w.h*TILE);
+ for(const c of coins)if(!c.got){ctx.beginPath();ctx.arc(c.x*TILE+10,c.y*TILE+10,8,0,7);ctx.fillStyle="#ffd21f";ctx.fill();ctx.strokeStyle="#a88400";ctx.stroke()}
+ for(const b of level.balls){const p=ballPos(b,time);ctx.beginPath();ctx.arc(p.x,p.y,9,0,7);ctx.fillStyle="#2456ff";ctx.fill();ctx.strokeStyle="#001a66";ctx.stroke()}
+ ctx.fillStyle="#e33";ctx.fillRect(player.x-9,player.y-9,18,18);ctx.strokeStyle="#700";ctx.strokeRect(player.x-9,player.y-9,18,18);
+ ctx.fillStyle="#111";ctx.font="bold 18px system-ui";ctx.fillText(`LEVEL ${levelIdx+1}/10`,55,28);ctx.fillText(`FAILS: ${fails}`,650,28);
+}
+function frame(now){let dt=Math.min(.05,(now-last)/1000);last=now;update(dt);draw();requestAnimationFrame(frame)}
+reset(0);requestAnimationFrame(frame);
+}
+if(typeof module!=="undefined")module.exports={LEVELS,solveLevel,verifyPlan,ballPos,collides};
+</script></body></html>
